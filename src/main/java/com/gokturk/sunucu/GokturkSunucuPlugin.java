@@ -1,10 +1,5 @@
 package com.gokturk.sunucu;
 
-import me.clip.placeholderapi.PlaceholderAPI;
-import net.luckperms.api.LuckPerms;
-import net.luckperms.api.cacheddata.CachedMetaData;
-import net.luckperms.api.model.user.User;
-import net.milkbowl.vault.economy.Economy;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -28,6 +23,7 @@ import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.RegisteredServiceProvider;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.potion.PotionEffect;
@@ -39,6 +35,7 @@ import org.bukkit.scoreboard.Scoreboard;
 import org.bukkit.scoreboard.Team;
 import org.bukkit.util.RayTraceResult;
 
+import java.lang.reflect.Method;
 import java.text.DecimalFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -57,8 +54,8 @@ public class GokturkSunucuPlugin extends JavaPlugin implements Listener, TabComp
     private static final String SELL_TITLE = "§8§l§m---§r §6§lSATIS MENUSU (/sell) §8§l§m---";
     private static final String KONT_INV_TITLE = "§c§lKont'a alındın";
 
-    private LuckPerms luckPerms;
-    private Economy economy;
+    private Object luckPermsApi;
+    private Object vaultEconomy;
     private boolean placeholderApiEnabled;
 
     private final Set<UUID> konttaOlanlar = new HashSet<>();
@@ -75,7 +72,7 @@ public class GokturkSunucuPlugin extends JavaPlugin implements Listener, TabComp
     public void onEnable() {
         setupDefaultConfig();
         loadConfigData();
-        hookApis();
+        hookApisSafely();
 
         Bukkit.getPluginManager().registerEvents(this, this);
         if (getCommand("kont") != null) {
@@ -131,27 +128,50 @@ public class GokturkSunucuPlugin extends JavaPlugin implements Listener, TabComp
         }
     }
 
-    private void hookApis() {
-        if (Bukkit.getPluginManager().getPlugin("LuckPerms") != null) {
-            RegisteredServiceProvider<LuckPerms> lpProvider = Bukkit.getServicesManager().getRegistration(LuckPerms.class);
-            if (lpProvider != null) {
-                luckPerms = lpProvider.getProvider();
+    private void hookApisSafely() {
+        try {
+            Plugin lp = Bukkit.getPluginManager().getPlugin("LuckPerms");
+            if (lp != null) {
+                Class<?> lpProviderClass = Class.forName("net.luckperms.api.LuckPermsProvider");
+                Method getMethod = lpProviderClass.getMethod("get");
+                luckPermsApi = getMethod.invoke(null);
             }
+        } catch (Throwable ignored) {
+            luckPermsApi = null;
         }
-        if (Bukkit.getPluginManager().getPlugin("Vault") != null) {
-            RegisteredServiceProvider<Economy> ecoProvider = Bukkit.getServicesManager().getRegistration(Economy.class);
-            if (ecoProvider != null) {
-                economy = ecoProvider.getProvider();
+
+        try {
+            Plugin vault = Bukkit.getPluginManager().getPlugin("Vault");
+            if (vault != null) {
+                Class<?> ecoClass = Class.forName("net.milkbowl.vault.economy.Economy");
+                RegisteredServiceProvider<?> rsp = Bukkit.getServicesManager().getRegistration(ecoClass);
+                if (rsp != null) {
+                    vaultEconomy = rsp.getProvider();
+                }
             }
+        } catch (Throwable ignored) {
+            vaultEconomy = null;
         }
+
         placeholderApiEnabled = Bukkit.getPluginManager().getPlugin("PlaceholderAPI") != null;
+    }
+
+    private String parsePlaceholder(Player player, String text) {
+        if (!placeholderApiEnabled || text == null || text.isEmpty()) return text;
+        try {
+            Class<?> papiClass = Class.forName("me.clip.placeholderapi.PlaceholderAPI");
+            Method setPlaceholders = papiClass.getMethod("setPlaceholders", Player.class, String.class);
+            Object res = setPlaceholders.invoke(null, player, text);
+            return res != null ? res.toString() : text;
+        } catch (Throwable ignored) {
+            return text;
+        }
     }
 
     private String color(String text) {
         return text == null ? "" : text.replace("&", "§");
     }
 
-    // Gercek RGB renk gecisli "Göktürk" basligi
     private String buildRgbGokturkTitle() {
         String word = "Göktürk";
         int[][] stops = {
@@ -184,34 +204,49 @@ public class GokturkSunucuPlugin extends JavaPlugin implements Listener, TabComp
 
     // Ay-yildiz eklemeden saf LuckPerms prefix/suffix tagi
     private String getLpTag(Player player) {
-        if (luckPerms != null) {
-            User user = luckPerms.getUserManager().getUser(player.getUniqueId());
-            if (user != null) {
-                CachedMetaData meta = user.getCachedData().getMetaData();
-                String prefix = meta.getPrefix();
-                String suffix = meta.getSuffix();
-                StringBuilder out = new StringBuilder();
-                if (prefix != null && !prefix.isEmpty()) {
-                    out.append(color(prefix));
+        if (luckPermsApi != null) {
+            try {
+                Method getUserManager = luckPermsApi.getClass().getMethod("getUserManager");
+                Object userManager = getUserManager.invoke(luckPermsApi);
+                Method getUser = userManager.getClass().getMethod("getUser", UUID.class);
+                Object user = getUser.invoke(userManager, player.getUniqueId());
+                if (user != null) {
+                    Method getCachedData = user.getClass().getMethod("getCachedData");
+                    Object cachedData = getCachedData.invoke(user);
+                    Method getMetaData = cachedData.getClass().getMethod("getMetaData");
+                    Object metaData = getMetaData.invoke(cachedData);
+                    String prefix = (String) metaData.getClass().getMethod("getPrefix").invoke(metaData);
+                    String suffix = (String) metaData.getClass().getMethod("getSuffix").invoke(metaData);
+
+                    StringBuilder out = new StringBuilder();
+                    if (prefix != null && !prefix.isEmpty()) {
+                        out.append(color(prefix));
+                    }
+                    if (suffix != null && !suffix.isEmpty()) {
+                        out.append(color(suffix));
+                    }
+                    String result = out.toString().trim();
+                    if (!result.isEmpty()) {
+                        return result;
+                    }
                 }
-                if (suffix != null && !suffix.isEmpty()) {
-                    out.append(color(suffix));
-                }
-                String result = out.toString().trim();
-                if (!result.isEmpty()) {
-                    return result;
-                }
+            } catch (Throwable ignored) {
             }
         }
         return "§7Oyuncu";
     }
 
     private String getMoneyText(Player player) {
-        if (economy != null) {
-            return MONEY_FORMAT.format(economy.getBalance(player));
+        if (vaultEconomy != null) {
+            try {
+                Method getBalance = vaultEconomy.getClass().getMethod("getBalance", org.bukkit.OfflinePlayer.class);
+                double bal = (double) getBalance.invoke(vaultEconomy, player);
+                return MONEY_FORMAT.format(bal);
+            } catch (Throwable ignored) {
+            }
         }
         if (placeholderApiEnabled) {
-            String parsed = PlaceholderAPI.setPlaceholders(player, "%vault_eco_balance_formatted%");
+            String parsed = parsePlaceholder(player, "%vault_eco_balance_formatted%");
             if (parsed != null && !parsed.isEmpty() && !parsed.startsWith("%")) {
                 return color(parsed);
             }
@@ -221,9 +256,13 @@ public class GokturkSunucuPlugin extends JavaPlugin implements Listener, TabComp
 
     private void addMoney(Player player, double amount) {
         if (amount <= 0) return;
-        if (economy != null) {
-            economy.depositPlayer(player, amount);
-            return;
+        if (vaultEconomy != null) {
+            try {
+                Method deposit = vaultEconomy.getClass().getMethod("depositPlayer", org.bukkit.OfflinePlayer.class, double.class);
+                deposit.invoke(vaultEconomy, player, amount);
+                return;
+            } catch (Throwable ignored) {
+            }
         }
         double current = getConfig().getDouble("oyuncular." + player.getUniqueId() + ".para", 0.0);
         getConfig().set("oyuncular." + player.getUniqueId() + ".para", current + amount);
@@ -251,7 +290,7 @@ public class GokturkSunucuPlugin extends JavaPlugin implements Listener, TabComp
 
     private String getShardText(Player player) {
         if (placeholderApiEnabled && shardPlaceholder != null && !shardPlaceholder.isEmpty()) {
-            String parsed = PlaceholderAPI.setPlaceholders(player, shardPlaceholder);
+            String parsed = parsePlaceholder(player, shardPlaceholder);
             if (parsed != null && !parsed.isEmpty() && !parsed.equals(shardPlaceholder)) {
                 return color(parsed);
             }
@@ -261,7 +300,7 @@ public class GokturkSunucuPlugin extends JavaPlugin implements Listener, TabComp
 
     private String getTeamText(Player player) {
         if (placeholderApiEnabled && takimPlaceholder != null && !takimPlaceholder.isEmpty()) {
-            String parsed = PlaceholderAPI.setPlaceholders(player, takimPlaceholder);
+            String parsed = parsePlaceholder(player, takimPlaceholder);
             if (parsed != null && !parsed.isEmpty() && !parsed.equals(takimPlaceholder)) {
                 return color(parsed);
             }
@@ -295,7 +334,6 @@ public class GokturkSunucuPlugin extends JavaPlugin implements Listener, TabComp
             obj.setDisplayName(buildRgbGokturkTitle());
         }
 
-        // Sagdaki kirmizi sayilari gizlemek icin benzersiz bos girisler + Team prefix/suffix kullanimi
         List<String> lines = Arrays.asList(
                 "§8§m--------------------",
                 "§fKill: §c" + getKills(player) + " §8| §fÖlüm: §7" + getDeaths(player),
@@ -373,7 +411,6 @@ public class GokturkSunucuPlugin extends JavaPlugin implements Listener, TabComp
                 earned += unitPrice * item.getAmount();
                 soldCount += item.getAmount();
             }
-            // Istenildigi uzere koyulan esyalari sil
             inv.setItem(slot, null);
         }
 
@@ -399,18 +436,15 @@ public class GokturkSunucuPlugin extends JavaPlugin implements Listener, TabComp
         kontSebepleri.put(uuid, reason);
         kontSohbetAcik = true;
 
-        // 15 blok yukari ciksin ve ucabilsin
         Location targetLoc = target.getLocation().clone();
         targetLoc.add(0, 15.0, 0);
         target.teleport(targetLoc);
         target.setAllowFlight(true);
         target.setFlying(true);
 
-        // Kor olsun ve ekraninda "Merhaba hile" yazsin
         target.addPotionEffect(new PotionEffect(PotionEffectType.BLINDNESS, 20 * 60 * 5, 1, false, false, false));
         target.sendTitle("§c§lMerhaba hile", "§7Sebep: §e" + reason + " §8| §f/kontsohbet", 10, 80, 15);
 
-        // Envanterin ust yerinde "Kont'a alındın" bilgisi
         target.sendMessage("§8§m----------------------------------------");
         target.sendMessage("§c§l" + KONT_INV_TITLE + " §8» §7Sebep: §e" + reason);
         target.sendMessage("§7Yetkili ile yazismak icin §e/kontsohbet <mesaj> §7kullanabilirsin.");
@@ -431,7 +465,6 @@ public class GokturkSunucuPlugin extends JavaPlugin implements Listener, TabComp
         staff.sendMessage("§a" + target.getName() + " §eadli oyuncu §c" + reason + " §esebebinden konta alindi (15 blok yukari cikarildi).");
     }
 
-    // Hile korumasi: Reach kontrolu + hangi blocktan vurdugunu teyit edip sadece OP'lara duyuru
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onReachCheck(EntityDamageByEntityEvent event) {
         if (!(event.getDamager() instanceof Player)) return;
@@ -446,35 +479,4 @@ public class GokturkSunucuPlugin extends JavaPlugin implements Listener, TabComp
         if (distance > maxReachMesafe) {
             long now = System.currentTimeMillis();
             Long lastAlert = reachUyariCooldown.get(attacker.getUniqueId());
-            if (lastAlert != null && (now - lastAlert) < 3000L) {
-                return;
-            }
-            reachUyariCooldown.put(attacker.getUniqueId(), now);
-
-            RayTraceResult blockTrace = attacker.getWorld().rayTraceBlocks(
-                    eyeLoc,
-                    eyeLoc.getDirection(),
-                    distance + 1.0
-            );
-            String hitBlockName = "Hava / Blok Yok";
-            if (blockTrace != null && blockTrace.getHitBlock() != null) {
-                Block b = blockTrace.getHitBlock();
-                hitBlockName = b.getType().name() + " (" + b.getX() + ", " + b.getY() + ", " + b.getZ() + ")";
-            } else {
-                Block feetBlock = attacker.getLocation().subtract(0, 1, 0).getBlock();
-                hitBlockName = feetBlock.getType().name() + " (" + feetBlock.getX() + ", " + feetBlock.getY() + ", " + feetBlock.getZ() + ")";
-            }
-
-            String alert = "§4§l[HILE KORUMA] §e" + attacker.getName()
-                    + " §c" + String.format(Locale.US, "%.2f", distance) + " §fblok reach ile §e" + victim.getName()
-                    + " §fvurdu! §7(Blok: §b" + hitBlockName + "§7)";
-
-            for (Player online : Bukkit.getOnlinePlayers()) {
-                if (online.isOp()) {
-                    online.sendMessage(alert);
-                    online.playSound(online.getLocation(), Sound.BLOCK_NOTE_BLOCK_PLING, 0.9f, 1.8f);
-                }
-            }
-            Bukkit.getConsoleSender().sendMessage(alert);
-        }
-  
+            if (lastAlert != null && (now - lastAlert) < 30
