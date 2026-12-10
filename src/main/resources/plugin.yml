@@ -1,0 +1,23 @@
+name: GokturkSunucuPaketi
+version: 1.0.0
+main: com.gokturk.sunucu.GokturkSunucuPlugin
+api-version: '1.21.11'
+author: Gokturk
+softdepend:
+  - LuckPerms
+  - Vault
+  - PlaceholderAPI
+commands:
+  sell:
+    description: Esya satis menusunu acar ve esyalari siler.
+    usage: /sell
+  kont:
+    description: Oyuncuyu konta alir.
+    usage: /kont <oyuncu> <sebep>
+  kontsohbet:
+    description: Kontrol sohbetini acar/kapatir veya mesaj gonderir.
+    usage: /kontsohbet <ac|kapat|mesaj>
+  yetkilisohbet:
+    description: Yetkili sohbeti gonderir.
+    usage: /yetkilisohbet <mesaj>
+    
